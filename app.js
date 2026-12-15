@@ -57,11 +57,16 @@ function syncCloud(){
   cloudWriteQueue=cloudWriteQueue.catch(()=>false).then(async()=>{
     if(!pendingOps.length)return true;
     try{
-      const {data:row,error:readError}=await cloud.from('app_state').select('payload').eq('workspace_id','main').maybeSingle();
-      if(readError)throw readError;
-      const batch=pendingOps.slice(),merged=mergeOperations(row?.payload||data,batch);
-      const {error:writeError}=await cloud.from('app_state').upsert({workspace_id:'main',user_id:cloudSession.user.id,payload:merged,updated_at:new Date().toISOString()},{onConflict:'workspace_id'});
-      if(writeError)throw writeError;
+      const batch=pendingOps.slice();let merged,committed=false;
+      for(let attempt=0;attempt<5;attempt++){
+        const {data:row,error:readError}=await cloud.from('app_state').select('payload,updated_at').eq('workspace_id','main').maybeSingle();if(readError)throw readError;
+        merged=mergeOperations(row?.payload||data,batch);
+        const stamp=new Date(Math.max(Date.now(),(Date.parse(row?.updated_at)||0)+1)).toISOString();
+        const values={payload:merged,updated_at:stamp};
+        if(row){let q=cloud.from('app_state').update(values).eq('workspace_id','main');q=row.updated_at==null?q.is('updated_at',null):q.eq('updated_at',row.updated_at);const {data:written,error}=await q.select('workspace_id');if(error)throw error;if(written?.length){committed=true;break}}
+        else{const {error}=await cloud.from('app_state').insert({...values,workspace_id:'main',user_id:cloudSession.user.id});if(!error){committed=true;break}if(error.code!=='23505')throw error}
+      }
+      if(!committed)throw Error('Concurrent update or write permission denied');
       const done=new Set(batch.map(x=>x.opId));
       pendingOps=pendingOps.filter(x=>!done.has(x.opId));
       localStorage.setItem(PENDING_KEY,JSON.stringify(pendingOps));
@@ -75,6 +80,7 @@ function syncCloud(){
 }
 async function loadCloud(){
   try{
+    await cloudWriteQueue;
     const {data:row,error}=await cloud.from('app_state').select('payload').eq('workspace_id','main').maybeSingle();
     if(error)throw error;
     if(row?.payload){
@@ -96,7 +102,7 @@ async function initCloud(){
     cloud=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{experimental:{passkey:true}}});
     const {data:{session}}=await cloud.auth.getSession();
     cloudSession=session;
-    cloud.auth.onAuthStateChange(async(event,next)=>{
+    cloud.auth.onAuthStateChange((event,next)=>{
       cloudSession=next;
       if(next){
         // A genuine fresh sign-in is sufficient to clear an old local inactivity lock.
@@ -108,7 +114,7 @@ async function initCloud(){
         if(!idleLocked){
           if($('#loginDialog').open)$('#loginDialog').close();
           idleStart();
-          await loadCloud();
+          if(event!=='INITIAL_SESSION'&&event!=='TOKEN_REFRESHED')setTimeout(()=>loadCloud(),0);
         }
       }else if(event==='SIGNED_OUT'&&!idleLocked){
         idleWrite(IDLE_LOCK_KEY,'0');
@@ -387,7 +393,7 @@ function syncBookingClient(obj){
   ensureClients();const phone=normalizePhone(obj.phone);
   if(!phone){toast('יש להזין מספר נייד ישראלי תקין');return false}
   obj.phone=phone;obj.clientName=obj.clientName.trim().replace(/\s+/g,' ');
-  if(obj.clientName.split(' ').length<2){toast('יש להזין שם פרטי ושם משפחה');return false}
+  if(!obj.clientName){toast('יש להזין שם לקוחה');return false}
   const existing=data.clients.find(c=>normalizePhone(c.phone)===phone);
   if(existing){
     if(normalizeName(existing.fullName)!==normalizeName(obj.clientName)&&!confirm('הטלפון שייך ל'+existing.fullName+'. לקשר את ההזמנה ללקוחה זו?'))return false;
@@ -422,9 +428,9 @@ function calc(b){const total=Number(b.servicePrice||0)+Number(b.travelPrice||0),
 let toastTimeout;
 function toast(t){
  const dialog=Array.from(document.querySelectorAll('dialog[open]')).at(-1);
- const el=dialog?.querySelector('.dialog-feedback')||$('#toast');
- el.textContent=t;el.classList.add('show');clearTimeout(toastTimeout);
- toastTimeout=setTimeout(()=>{el.classList.remove('show');if(el.classList.contains('dialog-feedback'))el.textContent=''},3000)
+ let el=dialog?.querySelector('.dialog-feedback');if(dialog&&!el){el=document.createElement('p');el.className='dialog-feedback';el.setAttribute('role','status');el.style.cssText='color:#87163c;background:#fff4f7;padding:10px;border-radius:8px;font-weight:700;position:sticky;bottom:0;z-index:10';(dialog.querySelector('form')||dialog).appendChild(el)}el=el||$('#toast');
+ el.textContent=t;el.classList.add('show');el.hidden=false;clearTimeout(toastTimeout);
+ toastTimeout=setTimeout(()=>{el.classList.remove('show');if(el.classList.contains('dialog-feedback')){el.textContent='';el.hidden=true}},3000)
 }
 function render(){ensureClients();const now=new Date(),upcoming=data.bookings.filter(b=>b.status!=='בוטלה'&&new Date(`${b.eventDate}T${b.eventTime||'00:00'}`)>=new Date(now.toDateString())).sort((a,b)=>a.eventDate.localeCompare(b.eventDate));const open=data.bookings.filter(b=>!['הושלמה','בוטלה'].includes(b.status));const due=open.reduce((n,b)=>n+calc(b).balance,0);$('#stats').innerHTML=`<div class="stat"><span>אירועים קרובים</span><strong>${upcoming.length}</strong></div><div class="stat"><span>הזמנות פעילות</span><strong>${open.length}</strong></div><div class="stat"><span>לקוחות</span><strong>${data.clients.length}</strong></div><div class="stat"><span>יתרות פתוחות</span><strong>${money(due)}</strong></div>`;renderList();if(activeView==='clients')renderClients()}
 function renderList(){const q=$('#searchInput').value.trim().toLowerCase(),sf=$('#statusFilter').value;const items=data.bookings.filter(b=>(!q||b.clientName.toLowerCase().includes(q)||b.phone.replace(/\D/g,'').includes(q.replace(/\D/g,'')))&&(!sf||b.status===sf)).sort((a,b)=>`${a.eventDate}${a.eventTime}`.localeCompare(`${b.eventDate}${b.eventTime}`));$('#emptyState').hidden=items.length>0;$('#bookingList').innerHTML=items.map(b=>{const d=new Date(`${b.eventDate}T12:00:00`),c=calc(b);return `<article class="booking" data-id="${b.id}" tabindex="0"><div class="datebox"><strong>${d.getDate()}</strong><span>${d.toLocaleDateString('he-IL',{month:'short'})}</span></div><div class="meta"><strong>${esc(b.clientName)}</strong><small>${esc(b.phone)} · ${esc(b.location||'ללא מיקום')}</small></div><div class="service">${esc(b.service)}</div><div class="money">${money(c.balance)}<small> יתרה</small></div><span class="badge ${b.status==='הושלמה'?'done':''}">${esc(b.status)}</span></article>`}).join('')}
@@ -447,7 +453,7 @@ function toggleOtherService(){
 }
 function openBooking(b){services();const f=$('#bookingForm');f.reset();f.elements.id.value=b?.id||'';f.elements.makeupCount.value=b?.makeupCount||1;$('#dialogTitle').textContent=b?'עריכת הזמנה':'הזמנה חדשה';if(b){Object.entries(b).forEach(([k,v])=>{if(f.elements[k]&&!['serviceSelection','serviceOther'].includes(k))f.elements[k].value=v});const known=(data.prices.some(p=>p.name===b.service)||b.service===BRIDAL_ESCORT)&&b.serviceIsOther!=='true';f.elements.serviceSelection.value=known?b.service:'אחר';if(!known){const oldService=b.service&&b.service!=='אחר'?b.service:'';f.elements.serviceDetails.value=[oldService,b.serviceDetails].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join('\n')}f.elements.bookingDate.value=b.bookingDate||(b.createdAt||'').slice(0,10)}else{f.elements.bookingDate.value=new Date().toLocaleDateString('sv-SE');f.elements.eventDate.value=new Date().toLocaleDateString('sv-SE');const p=data.prices[0];if(p){f.elements.serviceSelection.value=p.name;f.elements.servicePrice.value=p.price??''}}toggleOtherService();updateTotals();const deleteBtn=$('#deleteBookingFromForm');deleteBtn.hidden=!b?.id;deleteBtn.onclick=()=>{if(!b?.id)return;deleteBooking(b.id)};$('#bookingDialog').showModal()}
 function updateTotals(){const f=$('#bookingForm'),c=calc({servicePrice:f.elements.servicePrice.value,travelPrice:f.elements.travelPrice.value,depositAmount:f.elements.depositAmount.value,depositStatus:f.elements.depositStatus.value});$('#liveTotals').innerHTML=`<span>סה״כ<strong>${money(c.total)}</strong></span><span>שולם<strong>${money(c.paid)}</strong></span><span>יתרה לתשלום<strong>${money(c.balance)}</strong></span>`}
-function submitBooking(event){event.preventDefault();const f=$('#bookingForm'),obj=Object.fromEntries(new FormData(f)),isOther=obj.serviceSelection==='אחר';obj.service=obj.serviceSelection;obj.agreementType=isCourseName(obj.service)?'course':'makeup';if(obj.agreementType==='course'){obj.makeupCount=1;obj.travelPrice=0;}obj.serviceDetails=String(obj.serviceDetails||'').trim();if((isOther||obj.service==='קורס אחר')&&!obj.serviceDetails){toast('יש למלא את פירוט השירות');return}obj.serviceIsOther=String(isOther);delete obj.serviceSelection;delete obj.serviceOther;if(!obj.service){toast('יש לציין את סוג השירות');return}if(!Number.isInteger(Number(obj.makeupCount))||Number(obj.makeupCount)<1){toast('יש להזין כמות מאופרות תקינה');return}if(!syncBookingClient(obj))return;obj.id=obj.id||crypto.randomUUID();obj.updatedAt=new Date().toISOString();const i=data.bookings.findIndex(x=>x.id===obj.id);if(i>=0)data.bookings[i]={...data.bookings[i],...obj};else{obj.createdAt=obj.updatedAt;data.bookings.push(obj)}queueOperation('booking-upsert',obj.id,data.bookings.find(x=>x.id===obj.id));$('#bookingDialog').close();save(`${i>=0?'עודכנה':'נוצרה'} הזמנה עבור ${obj.clientName}`);toast('ההזמנה נשמרה')}
+async function submitBooking(event){event.preventDefault();const f=$('#bookingForm'),obj=Object.fromEntries(new FormData(f)),isOther=obj.serviceSelection==='אחר';obj.service=obj.serviceSelection;obj.agreementType=isCourseName(obj.service)?'course':'makeup';if(obj.agreementType==='course'){obj.makeupCount=1;obj.travelPrice=0;}obj.serviceDetails=String(obj.serviceDetails||'').trim();if((isOther||obj.service==='קורס אחר')&&!obj.serviceDetails){toast('יש למלא את פירוט השירות');return}obj.serviceIsOther=String(isOther);delete obj.serviceSelection;delete obj.serviceOther;if(!obj.service){toast('יש לציין את סוג השירות');return}if(!Number.isInteger(Number(obj.makeupCount))||Number(obj.makeupCount)<1){toast('יש להזין כמות מאופרות תקינה');return}if(!syncBookingClient(obj))return;obj.id=obj.id||crypto.randomUUID();obj.updatedAt=new Date().toISOString();const i=data.bookings.findIndex(x=>x.id===obj.id);if(i>=0)data.bookings[i]={...data.bookings[i],...obj};else{obj.createdAt=obj.updatedAt;data.bookings.push(obj)}queueOperation('booking-upsert',obj.id,data.bookings.find(x=>x.id===obj.id));f.elements.id.value=obj.id;const button=f.querySelector('button[type="submit"]');button.disabled=true;try{toast('שומרת הזמנה בענן...');const ok=await save(`${i>=0?'עודכנה':'נוצרה'} הזמנה עבור ${obj.clientName}`);if(ok){$('#bookingDialog').close();$('#searchInput').value='';$('#statusFilter').value='';render();toast('ההזמנה נשמרה בענן בהצלחה')}else toast('ההזמנה נשמרה במכשיר בלבד. נסי שוב לשמור לאחר חיבור לענן.')}catch(error){console.error('Booking save failed',error);toast('שמירת ההזמנה נכשלה. אין לסגור את הטופס לפני ניסיון נוסף.')}finally{button.disabled=false}}
 const dateHe=value=>value?new Date(`${value}T12:00:00`).toLocaleDateString('he-IL'):'לא נקבע';
 const safeFileName=value=>String(value||'לקוחה').trim().replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,'-');
 function agreementHtml(b){if(isCourseBooking(b))return courseAgreementHtml(b);const c=calc(b),created=dateHe(b.bookingDate||(b.createdAt||'').slice(0,10));return `<section class="agreement" id="agreement-${b.id}" dir="rtl">
@@ -676,3 +682,5 @@ initCloud();
 
 // Immediate, accessible validation for customer phone numbers.
 document.getElementById('clientForm')?.elements.phone?.addEventListener('input',function(){const val=this.value.trim(),valid=!val||!!normalizePhone(val);this.setCustomValidity(valid?'':'יש להזין מספר נייד ישראלי תקין, למשל 050-1234567');const hint=document.getElementById('clientPhoneError');if(hint)hint.textContent=valid?'':'מספר לא תקין: יש להזין 10 ספרות, החל ב־05';});
+
+window.addEventListener('online',()=>{if(cloudSession&&pendingOps.length)syncCloud()});
