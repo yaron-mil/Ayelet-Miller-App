@@ -588,7 +588,7 @@ async function createAgreementPdf(id){
    }
    let factor=1;while(layout(factor,false)>H-65&&factor>.72)factor-=.025;
    if(layout(factor,false)>H-65)throw Error('Agreement content too long for two readable pages');
-   layout(factor,true);if(p)pdf.addPage();pdf.addImage(canvas.toDataURL('image/png'),'PNG',0,0,210,297);
+   layout(factor,true);if(p)pdf.addPage();pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,210,297);
   }
   return {blob:pdf.output('blob'),filename:agreementOptions(b).filename};
  }catch(error){console.error('Agreement PDF generation failed',error);toast('לא ניתן להפיק הסכם תקין: '+error.message);return null}
