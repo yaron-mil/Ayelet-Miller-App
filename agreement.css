@@ -54,3 +54,13 @@
 .agreement-pdf .signature-row div{gap:10px}
 .agreement-pdf .agreement-note{margin-top:10px}
 .agreement-pdf .agreement-footer{font-size:11px}
+
+/* Stable Hebrew text metrics for export and preview. */
+.agreement, .agreement *{letter-spacing:normal;word-spacing:normal;font-kerning:none;font-variant-ligatures:none}
+.agreement-pdf{font-family:Arial,sans-serif;line-height:1.65}
+.agreement-pdf h1,.agreement-pdf h2,.agreement-pdf h3,.agreement-pdf strong,.agreement-pdf span,.agreement-pdf p,.agreement-pdf li{line-height:1.65;white-space:normal;word-break:normal;overflow-wrap:break-word}
+.agreement-pdf .agreement-fields>div{overflow-wrap:break-word;gap:4px}
+.agreement-pdf .agreement-terms p{line-height:1.65;margin:7px 0}
+.agreement-pdf .agreement-header>div{min-width:0;flex:1}
+.agreement-pdf .agreement-logo{flex-shrink:0}
+@media print{.agreement{line-height:1.65}.agreement-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.signature-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
