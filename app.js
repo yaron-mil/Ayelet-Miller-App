@@ -326,7 +326,7 @@ function togglePasswordLogin(){
 
 let activeView='bookings';
 const normalizeName=s=>String(s||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('he-IL');
-function normalizePhone(s){const n=String(s||'').replace(/[\s().-]/g,'');const local=n.startsWith('+972')?'0'+n.slice(4):n.startsWith('972')?'0'+n.slice(3):n;return /^05[0-9]{8}$/.test(local)?local:null}
+function normalizePhone(s){let n=String(s??'').normalize('NFKC').replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF().\-\u2010-\u2015]/g,'').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));if(n.startsWith('00972'))n='0'+n.slice(5).replace(/^0/,'');else if(n.startsWith('+972'))n='0'+n.slice(4).replace(/^0/,'');else if(n.startsWith('972'))n='0'+n.slice(3).replace(/^0/,'');return /^05[0-9]{8}$/.test(n)?n:null}
 function ensureClients(){
   if(!Array.isArray(data.clients))data.clients=[];
   if(!data.birthdaySettings)data.birthdaySettings=structuredClone(seed.birthdaySettings);
@@ -391,7 +391,7 @@ async function submitClient(e){
 }
 function syncBookingClient(obj){
   ensureClients();const phone=normalizePhone(obj.phone);
-  if(!phone){toast('יש להזין מספר נייד ישראלי תקין');return false}
+  if(!phone){toast('יש לבדוק את שדה הטלפון: נדרש מספר נייד בן 10 ספרות המתחיל ב־05. אפשר למחוק את המספר ולהקליד מחדש.');return false}
   obj.phone=phone;obj.clientName=obj.clientName.trim().replace(/\s+/g,' ');
   if(!obj.clientName){toast('יש להזין שם לקוחה');return false}
   const existing=data.clients.find(c=>normalizePhone(c.phone)===phone);
