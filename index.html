@@ -82,7 +82,7 @@
     </form>
   </dialog>
   <dialog id="bookingDialog">
-    <form id="bookingForm">
+    <form id="bookingForm" novalidate>
       <div class="dialog-head"><div><p class="eyebrow">פרטי השירות</p><h2 id="dialogTitle">הזמנה חדשה</h2></div><button type="button" class="close" data-close>×</button></div>
       <input type="hidden" name="id">
       <div class="form-grid">
@@ -115,7 +115,7 @@
         <label class="wide">הערות פנימיות <small>לא יופיעו בהסכם</small><textarea name="internalNotes" rows="2"></textarea></label>
       </div>
       <div class="totals" id="liveTotals"></div>
-      <div class="dialog-actions booking-form-actions"><button type="button" id="deleteBookingFromForm" class="secondary danger-action" hidden>🗑 מחיקת הזמנה</button><button type="button" class="secondary" data-close>ביטול</button><button type="submit" class="primary">שמירת הזמנה</button></div>
+      <p id="bookingFeedback" role="status" aria-live="polite" hidden style="color:#87163c;background:#fff4f7;padding:12px;border-radius:8px;font-weight:700;white-space:normal"></p><div class="dialog-actions booking-form-actions"><button type="button" id="deleteBookingFromForm" class="secondary danger-action" hidden>🗑 מחיקת הזמנה</button><button type="button" class="secondary" data-close>ביטול</button><button type="submit" class="primary">שמירת הזמנה</button></div>
     </form>
   </dialog>
 
@@ -172,6 +172,6 @@
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.105.0"></script>
   <script src="html2pdf.bundle.min.js"></script>
-  <script src="app.js?v=20261215-booking-save-1"></script>
+  <script src="app.js?v=20261215-booking-validation-2"></script>
 </body>
 </html>
