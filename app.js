@@ -537,7 +537,7 @@ function courseAgreementHtml(b){
  ${b.agreementNotes?'<h3>תנאים נוספים שסוכמו</h3><p>'+esc(b.agreementNotes).replace(/\n/g,'<br>')+'</p>':''}
  </div><div class="signature-row"><div><span>חתימת נותנת השירות</span><b>________________</b></div><div><span>חתימת התלמידה</span><b>________________</b></div><div><span>תאריך</span><b>________________</b></div></div><footer class="agreement-footer">AYELET MILLER · הסכם הרשמה לקורס</footer></section>`;
 }
-function agreementOptions(b){return {margin:[10,10,10,10],filename:`הסכם-${isCourseBooking(b)?'קורס-':''}${safeFileName(b.clientName)}-${b.eventDate||new Date().toISOString().slice(0,10)}.pdf`,image:{type:'jpeg',quality:.98},html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollY:0,windowWidth:794},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy'],avoid:['tr','.signature-row']}}}
+function agreementOptions(b){return {margin:[10,10,10,10],filename:`הסכם-${isCourseBooking(b)?'קורס-':''}${safeFileName(b.clientName)}-${b.eventDate||new Date().toISOString().slice(0,10)}.pdf`,image:{type:'jpeg',quality:.98},html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollY:0,windowWidth:1024,letterRendering:false},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy'],avoid:['tr','.signature-row']}}}
 
 // Generate a real PDF file rather than asking iOS Safari to print a dynamically opened HTML page.
 async function createAgreementPdf(id){
@@ -550,13 +550,7 @@ async function createAgreementPdf(id){
  holder.innerHTML=agreementHtml(b);
  const agreement=holder.querySelector('.agreement');
  agreement.classList.add('agreement-pdf');
- // Safari/html2canvas can collapse ordinary spaces in RTL text runs.
- // Preserve visible spaces while retaining a line-break opportunity between words.
- const walker=document.createTreeWalker(agreement,NodeFilter.SHOW_TEXT);
- let node;
- while((node=walker.nextNode())){
-   if(node.nodeValue.trim())node.nodeValue=node.nodeValue.replace(/([^\s]) +(?=[^\s])/g,'$1\u00a0\u200b');
- }
+ // Keep natural Hebrew word boundaries; invisible break characters can distort canvas glyph positioning.
  document.body.appendChild(holder);
  try{
    if(document.fonts&&document.fonts.ready)await document.fonts.ready;
