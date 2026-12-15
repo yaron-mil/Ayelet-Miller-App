@@ -543,29 +543,55 @@ function agreementOptions(b){return {margin:[10,10,10,10],filename:`הסכם-${i
 async function createAgreementPdf(id){
  const b=data.bookings.find(x=>x.id===id);
  if(!b){toast('ההזמנה לא נמצאה');return null}
- if(typeof html2pdf!=='function'){toast('רכיב יצירת PDF לא נטען. נסו לרענן את הדף');return null}
- const holder=document.createElement('div');
- holder.setAttribute('dir','rtl');
- holder.style.cssText='position:fixed;left:-10000px;top:0;width:718px;max-width:none;background:#fff;z-index:-1;pointer-events:none;';
- holder.innerHTML=agreementHtml(b);
- const agreement=holder.querySelector('.agreement');
- agreement.classList.add('agreement-pdf');
- // Keep natural Hebrew word boundaries; invisible break characters can distort canvas glyph positioning.
- document.body.appendChild(holder);
  try{
-   if(document.fonts&&document.fonts.ready)await document.fonts.ready;
-   const images=Array.from(holder.querySelectorAll('img'));
-   await Promise.all(images.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.addEventListener('load',resolve,{once:true});img.addEventListener('error',resolve,{once:true})})));
-   const options=agreementOptions(b);
-   options.pagebreak={mode:['css','legacy'],avoid:['.signature-row','.agreement-header','.agreement-payment-total','.agreement-fields>div']};
-   const blob=await html2pdf().set(options).from(holder.querySelector('.agreement')||holder).toPdf().outputPdf('blob');
-   if(!blob||blob.size<1000)throw new Error('PDF was empty');
-   return {blob,filename:options.filename};
- }catch(error){
-   console.error('Agreement PDF generation failed',error);
-   toast('יצירת PDF נכשלה. נסו שוב ב-Safari או במחשב');
-   return null;
- }finally{holder.remove()}
+  if(!window.jspdf?.jsPDF)throw Error('PDF library unavailable');
+  const root=document.createElement('div');root.innerHTML=agreementHtml(b);
+  const agreement=root.querySelector('.agreement'),terms=agreement.querySelector('.agreement-terms');
+  const course=isCourseBooking(b),pages=[[],[]];
+  const add=(p,t,opts={})=>{if(t&&t.trim())pages[p].push({text:t.trim(),...opts})};
+  const read=el=>{const copy=el.cloneNode(true);copy.querySelectorAll('br').forEach(x=>x.replaceWith('\n'));return copy.textContent.trim()};
+  add(0,course?'הסכם הרשמה והשתתפות בקורס':'הזמנת איפור לאירוע',{bold:true,center:true,size:18,gap:12});
+  add(0,'סוכם בין הצדדים:',{bold:true,center:true,gap:22});
+  for(const block of agreement.querySelectorAll('.agreement-block')){
+   const heading=block.querySelector('h2');if(heading)add(0,read(heading),{bold:true,gap:8,before:8});
+   for(const field of block.querySelectorAll('.agreement-fields > div,.agreement-payment-total > div')){
+    const label=field.querySelector('strong'),value=field.querySelector('span');
+    if(label&&value)add(0,read(label)+': '+read(value),{bold:field.parentElement.classList.contains('agreement-payment-total'),gap:7});
+   }
+  }
+  const note=agreement.querySelector('.agreement-note');if(note)add(0,read(note),{gap:8});
+  for(const el of terms.children){
+   if(!course&&el===terms.querySelector('p')){add(0,read(el),{bold:true,brand:true,before:18,gap:6});continue}
+   if(el.tagName==='H2')continue;
+   add(1,read(el),{bold:el.tagName==='H3',center:el.tagName==='H3'&&read(el).startsWith('יש לקרוא'),before:el.tagName==='H3'?10:0,gap:8});
+  }
+  if(course)add(1,'חתימת נותנת השירות: ______________    חתימת התלמידה: ______________',{gap:8,before:15});
+  const logo=new Image();logo.src='ayelet-logo.png';await new Promise(resolve=>{if(logo.complete)return resolve();logo.onload=logo.onerror=resolve});
+  const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+  const W=794,H=1123,M=72,MAX=W-2*M,S=2;
+  for(let p=0;p<2;p++){
+   const canvas=document.createElement('canvas');canvas.width=W*S;canvas.height=H*S;
+   const ctx=canvas.getContext('2d');ctx.scale(S,S);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);ctx.direction='rtl';ctx.textBaseline='top';
+   function layout(factor,draw){
+    let y=p===0?70:90;
+    if(p===0&&logo.naturalWidth){const ratio=Math.min(180/logo.naturalWidth,110/logo.naturalHeight),w=logo.naturalWidth*ratio,h=logo.naturalHeight*ratio;if(draw)ctx.drawImage(logo,(W-w)/2,y,w,h);y+=h+30}
+    for(const item of pages[p]){
+     const size=(item.size||15)*factor;ctx.font=(item.bold?'700 ':'400 ')+size+'px Arial, sans-serif';ctx.textAlign=item.center?'center':'right';ctx.fillStyle=item.brand?'#87163C':'#231f20';y+=(item.before||0)*factor;
+     for(const paragraph of item.text.split('\n')){
+      let line='';const lines=[];
+      for(const word of paragraph.split(/\s+/)){const next=line?line+' '+word:word;if(line&&ctx.measureText(next).width>MAX){lines.push(line);line=word}else line=next;
+       if(ctx.measureText(line).width>MAX){let part='';for(const ch of line){if(part&&ctx.measureText(part+ch).width>MAX){lines.push(part);part=ch}else part+=ch}line=part}
+      }lines.push(line);
+      for(const line of lines){if(draw)ctx.fillText(line,item.center?W/2:W-M,y);y+=size*1.45}
+     }y+=(item.gap||0)*factor;
+    }return y;
+   }
+   let factor=1;while(layout(factor,false)>H-65&&factor>.72)factor-=.025;
+   if(layout(factor,false)>H-65)throw Error('Agreement content too long for two readable pages');
+   layout(factor,true);if(p)pdf.addPage();pdf.addImage(canvas.toDataURL('image/png'),'PNG',0,0,210,297);
+  }
+  return {blob:pdf.output('blob'),filename:agreementOptions(b).filename};
+ }catch(error){console.error('Agreement PDF generation failed',error);toast('לא ניתן להפיק הסכם תקין: '+error.message);return null}
 }
 function saveAgreementBlob(blob,filename){
  const url=URL.createObjectURL(blob);
